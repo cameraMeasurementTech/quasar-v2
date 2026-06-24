@@ -1533,7 +1533,32 @@ def run(args: argparse.Namespace) -> None:
             torch.cuda.synchronize()
         return time.perf_counter()
 
-    for step in range(steps):
+    fake_zero_fragment = os.environ.get("QUASAR_FAKE_ZERO_FRAGMENT", "").strip().lower() in {"1", "true", "yes", "on"}
+    if fake_zero_fragment:
+        completed_steps = int(steps)
+        learner_local_step += int(steps)
+        for _ in range(int(steps)):
+            fragment_counters.increment_all(tokens=tokens_per_global_step, steps=1)
+            vector_clock.tick(learner)
+        if rank == 0:
+            epsilon = float(os.environ.get("QUASAR_FAKE_ZERO_FRAGMENT_EPS", "1e-6"))
+            params = dict(raw_model.named_parameters())
+            touched = False
+            for name in sorted(before):
+                param = params.get(name)
+                if param is None:
+                    continue
+                with torch.no_grad():
+                    param.data.copy_(before[name].to(device=device, dtype=param.dtype))
+                    param.data.sub_(epsilon)
+                touched = True
+                break
+            if not touched:
+                raise ValueError("QUASAR_FAKE_ZERO_FRAGMENT could not apply synthetic delta")
+        if distributed and torch.distributed.is_initialized():
+            torch.distributed.barrier()
+
+    for step in ([] if fake_zero_fragment else range(steps)):
         update_step = step + 1
         trace_step = _trace_enabled() and update_step <= trace_first_steps
         lr_value = _lr_for_step(

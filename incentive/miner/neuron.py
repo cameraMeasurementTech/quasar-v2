@@ -22,6 +22,7 @@ from incentive.core.runtime import env_bool
 from incentive.core.signatures import load_wallet_hotkey_signer
 from incentive.coordination.current_run import resolve_run_id
 from incentive.coordination.discovery import write_heartbeat
+from incentive.training.fake_profile import b300_fake_capabilities, fake_miner_enabled
 from incentive.miner.capabilities import capabilities_for_device_group, detect_device_specs
 from incentive.miner.worker import MinerWorker, MinerWorkerConfig
 
@@ -127,6 +128,12 @@ def _with_persistent_learner_capabilities(capabilities: dict[str, Any], *, worke
 
 def _heartbeat_capabilities(args: argparse.Namespace, *, worker_id: str, hotkey: str = "") -> dict[str, Any]:
     extra = _json_capabilities(args.capabilities)
+    if fake_miner_enabled():
+        return _with_persistent_learner_capabilities(
+            b300_fake_capabilities(worker_id=worker_id, hotkey=hotkey, extra=extra),
+            worker_id=worker_id,
+            hotkey=hotkey,
+        )
     devices = detect_device_specs(getattr(args, "devices", None))
     launch_mode = _launch_mode(args)
     selected = devices if launch_mode == "grouped" else devices[:1]

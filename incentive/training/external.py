@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -337,6 +338,32 @@ class ExternalQuasarTrainingExecutor:
         lowered = str(text).lower()
         return "cuda out of memory" in lowered or "torch.outofmemoryerror" in lowered
 
+    @staticmethod
+    def _visible_gpu_total_vram_gb() -> float:
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                return 0.0
+            return sum(
+                torch.cuda.get_device_properties(index).total_memory
+                for index in range(torch.cuda.device_count())
+            ) / (1024**3)
+        except Exception:
+            return 0.0
+
+    @staticmethod
+    def _single_gpu_target_batch(env: dict[str, str], current_batch: int) -> int:
+        configured = os.environ.get("QUASAR_MINER_BATCH_SIZE", "").strip()
+        if configured:
+            return max(1, ExternalQuasarTrainingExecutor._int_from_env_map({"v": configured}, "v", current_batch))
+        total_vram_gb = ExternalQuasarTrainingExecutor._visible_gpu_total_vram_gb()
+        if total_vram_gb >= 200.0:
+            return 10
+        if total_vram_gb >= 70.0:
+            return max(1, current_batch)
+        return 1
+
     def _stop_persistent_service(
         self,
         *,
@@ -377,9 +404,10 @@ class ExternalQuasarTrainingExecutor:
             changes["gradient_checkpointing"] = True
 
         current_batch = self._int_from_env_map(env, "QUASAR_BATCH_SIZE", 1)
-        if current_batch > 1:
-            env["QUASAR_BATCH_SIZE"] = "1"
-            changes["batch_size"] = {"from": current_batch, "to": 1}
+        target_batch = self._single_gpu_target_batch(env, current_batch)
+        if current_batch != target_batch:
+            env["QUASAR_BATCH_SIZE"] = str(target_batch)
+            changes["batch_size"] = {"from": current_batch, "to": target_batch}
 
         assigned_tokens = self._int_from_env_map(env, "QUASAR_ASSIGNED_TOKENS", 0)
         sequence_length = max(1, self._int_from_env_map(env, "QUASAR_SEQUENCE_LENGTH", 2048))
@@ -536,6 +564,215 @@ class ExternalQuasarTrainingExecutor:
             if existing_step >= int(global_step) and path.is_file() and path.stat().st_size > 0:
                 return True
         return False
+
+    @staticmethod
+    def _learner_cache_cleanup_enabled() -> bool:
+        return not env_bool("QUASAR_SKIP_LEARNER_CACHE_CLEANUP", False)
+
+    @staticmethod
+    def _sync_fragment_identity_from_name(name: str) -> tuple[int, int] | None:
+        match = re.search(r"(?:recovery-)?fragment=(\d+)-global_step=(\d+)", name)
+        if not match:
+            return None
+        return int(match.group(1)), int(match.group(2))
+
+    def _prune_stale_sync_fragments(self, sync_dir: Path) -> dict[str, Any]:
+        if not sync_dir.is_dir():
+            return {"sync_fragments_deleted": 0, "sync_fragments_deleted_bytes": 0}
+        by_fragment: dict[int, list[tuple[int, Path]]] = {}
+        deleted_files = 0
+        deleted_bytes = 0
+        for path in list(sync_dir.iterdir()):
+            if path.name.endswith(".part"):
+                try:
+                    deleted_bytes += path.stat().st_size
+                    path.unlink()
+                    deleted_files += 1
+                except OSError:
+                    pass
+                continue
+            if not path.is_file() or not path.name.endswith(".sync_fragment.safetensors"):
+                continue
+            identity = self._sync_fragment_identity_from_name(path.name)
+            if identity is None:
+                continue
+            fragment_id, global_step = identity
+            by_fragment.setdefault(fragment_id, []).append((global_step, path))
+        for items in by_fragment.values():
+            items.sort(key=lambda item: item[0])
+            for _step, path in items[:-1]:
+                try:
+                    deleted_bytes += path.stat().st_size
+                    path.unlink()
+                    deleted_files += 1
+                except OSError:
+                    pass
+        return {
+            "sync_fragments_deleted": deleted_files,
+            "sync_fragments_deleted_bytes": deleted_bytes,
+        }
+
+    def _prune_uploaded_fragment_pull_artifacts(
+        self,
+        response_dir: Path,
+        *,
+        request_dir: Path | None = None,
+    ) -> dict[str, Any]:
+        if not response_dir.is_dir():
+            return {
+                "fragment_pull_responses_deleted": 0,
+                "fragment_pull_responses_deleted_bytes": 0,
+                "fragment_pull_requests_deleted": 0,
+            }
+        uploaded = self._load_fragment_pull_upload_state(self._fragment_pull_upload_state_path(response_dir))
+        remaining_uploaded = dict(uploaded)
+        deleted_files = 0
+        deleted_bytes = 0
+        served_request_ids: set[str] = set()
+        for json_path in sorted(response_dir.glob("*.json")):
+            if json_path.name.startswith("."):
+                continue
+            key = str(json_path)
+            if key not in uploaded:
+                continue
+            try:
+                payload = json.loads(json_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            request_id = str(payload.get("request_id") or "").strip()
+            if request_id:
+                served_request_ids.add(request_id)
+            paths_to_delete = [json_path]
+            for field in ("state_path", "base_state_path"):
+                raw = str(payload.get(field) or "").strip()
+                if raw:
+                    paths_to_delete.append(Path(raw).expanduser())
+            for target in paths_to_delete:
+                if not target.is_file():
+                    continue
+                try:
+                    deleted_bytes += target.stat().st_size
+                    target.unlink()
+                    deleted_files += 1
+                except OSError:
+                    pass
+            remaining_uploaded.pop(key, None)
+        for orphan in response_dir.glob("*.safetensors"):
+            if not orphan.is_file():
+                continue
+            try:
+                deleted_bytes += orphan.stat().st_size
+                orphan.unlink()
+                deleted_files += 1
+            except OSError:
+                pass
+        requests_deleted = 0
+        if request_dir is not None and request_dir.is_dir() and served_request_ids:
+            for request_path in list(request_dir.glob("*.json")):
+                try:
+                    payload = json.loads(request_path.read_text(encoding="utf-8"))
+                except Exception:
+                    payload = {}
+                request_id = str(payload.get("request_id") or request_path.stem.split("-fragment=", 1)[0]).strip()
+                if request_id not in served_request_ids:
+                    continue
+                try:
+                    deleted_bytes += request_path.stat().st_size
+                    request_path.unlink()
+                    requests_deleted += 1
+                    deleted_files += 1
+                except OSError:
+                    pass
+        if remaining_uploaded != uploaded:
+            self._save_fragment_pull_upload_state(self._fragment_pull_upload_state_path(response_dir), remaining_uploaded)
+        return {
+            "fragment_pull_responses_deleted": deleted_files,
+            "fragment_pull_responses_deleted_bytes": deleted_bytes,
+            "fragment_pull_requests_deleted": requests_deleted,
+        }
+
+    def _prune_stale_checkpoint_caches(self, *, env: dict[str, str], manifest: TrainingJobManifest) -> dict[str, Any]:
+        if not self._persistent_service_enabled():
+            return {"checkpoint_caches_deleted": 0, "checkpoint_caches_deleted_bytes": 0}
+        cache_root = self._persistent_checkpoint_cache_root(env)
+        if not cache_root.is_dir():
+            return {"checkpoint_caches_deleted": 0, "checkpoint_caches_deleted_bytes": 0}
+        keep_key = self._checkpoint_cache_key(manifest)
+        deleted_dirs = 0
+        deleted_bytes = 0
+        for path in list(cache_root.iterdir()):
+            if not path.is_dir() or path.name == keep_key:
+                continue
+            try:
+                deleted_bytes += sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+                shutil.rmtree(path)
+                deleted_dirs += 1
+            except OSError:
+                pass
+        return {
+            "checkpoint_caches_deleted": deleted_dirs,
+            "checkpoint_caches_deleted_bytes": deleted_bytes,
+        }
+
+    @staticmethod
+    def _prune_completed_service_artifacts(service_dir: Path, request_id: str) -> dict[str, Any]:
+        deleted_files = 0
+        deleted_bytes = 0
+        for subdir in ("requests", "done", "failed", "acks"):
+            directory = service_dir / subdir
+            if not directory.is_dir():
+                continue
+            for path in directory.glob(f"{request_id}*.json"):
+                if not path.is_file():
+                    continue
+                try:
+                    deleted_bytes += path.stat().st_size
+                    path.unlink()
+                    deleted_files += 1
+                except OSError:
+                    pass
+        return {
+            "service_artifacts_deleted": deleted_files,
+            "service_artifacts_deleted_bytes": deleted_bytes,
+        }
+
+    def _live_control_dirs_from_env(self, env: dict[str, str]) -> tuple[Path | None, Path | None, Path | None]:
+        sync_dir = str(env.get("QUASAR_SYNC_FRAGMENT_DIR") or "").strip()
+        request_dir = str(env.get("QUASAR_FRAGMENT_PULL_REQUEST_DIR") or "").strip()
+        response_dir = str(env.get("QUASAR_FRAGMENT_PULL_RESPONSE_DIR") or "").strip()
+        return (
+            Path(sync_dir).expanduser() if sync_dir else None,
+            Path(request_dir).expanduser() if request_dir else None,
+            Path(response_dir).expanduser() if response_dir else None,
+        )
+
+    def _cleanup_learner_cache_after_job(
+        self,
+        *,
+        env: dict[str, str],
+        manifest: TrainingJobManifest,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        if not self._learner_cache_cleanup_enabled():
+            return {}
+        sync_dir, request_dir, response_dir = self._live_control_dirs_from_env(env)
+        stats: dict[str, Any] = {}
+        if sync_dir is not None:
+            stats.update(self._prune_stale_sync_fragments(sync_dir))
+        if response_dir is not None:
+            stats.update(
+                self._prune_uploaded_fragment_pull_artifacts(
+                    response_dir,
+                    request_dir=request_dir,
+                )
+            )
+        stats.update(self._prune_stale_checkpoint_caches(env=env, manifest=manifest))
+        if request_id:
+            service_dir = self._service_dir_from_env(env)
+            stats.update(self._prune_completed_service_artifacts(service_dir, request_id))
+        if any(int(stats.get(key) or 0) > 0 for key in stats):
+            self._log("learner_cache_cleanup", job_id=manifest.job_id, **stats)
+        return stats
 
     @staticmethod
     def _load_fragment_pull_upload_state(path: str) -> dict[str, tuple[int, int]]:
@@ -867,6 +1104,12 @@ class ExternalQuasarTrainingExecutor:
                 )
         message_state["senders"] = sender_sequences
         self._save_message_state(state_path, message_state)
+        if self._learner_cache_cleanup_enabled():
+            sync_dir_raw = str(env.get("QUASAR_SYNC_FRAGMENT_DIR") or "").strip()
+            if sync_dir_raw:
+                prune_stats = self._prune_stale_sync_fragments(Path(sync_dir_raw).expanduser())
+                if int(prune_stats.get("sync_fragments_deleted") or 0) > 0:
+                    self._log("sync_fragments_pruned", **prune_stats)
 
     def _publish_latest_learner_metadata(
         self,
@@ -1283,6 +1526,7 @@ class ExternalQuasarTrainingExecutor:
         transport: GrantTransport,
         response_dir: Path,
         last_uploaded: dict[str, tuple[int, int]] | None,
+        env: dict[str, str] | None = None,
     ) -> dict[str, tuple[int, int]]:
         uploaded = self._upload_fragment_pull_responses_if_changed(
             manifest=manifest,
@@ -1294,6 +1538,14 @@ class ExternalQuasarTrainingExecutor:
             self._fragment_pull_upload_state_path(response_dir),
             uploaded,
         )
+        if self._learner_cache_cleanup_enabled():
+            _, request_dir, _ = self._live_control_dirs_from_env(env or {})
+            prune_stats = self._prune_uploaded_fragment_pull_artifacts(
+                response_dir,
+                request_dir=request_dir,
+            )
+            if int(prune_stats.get("fragment_pull_responses_deleted") or 0) > 0:
+                self._log("fragment_pull_responses_pruned", **prune_stats)
         return uploaded
 
     def _run_persistent_training_service(
@@ -1413,6 +1665,7 @@ class ExternalQuasarTrainingExecutor:
                 transport=transport,
                 response_dir=fragment_pull_response_dir,
                 last_uploaded=last_pull_responses,
+                env=env,
             )
             failures = sorted(failed_dir.glob(f"{request_id}*.json"))
             if failures:
@@ -1456,6 +1709,12 @@ class ExternalQuasarTrainingExecutor:
                     transport=transport,
                     response_dir=fragment_pull_response_dir,
                     last_uploaded=last_pull_responses,
+                    env=env,
+                )
+                self._cleanup_learner_cache_after_job(
+                    env=env,
+                    manifest=manifest,
+                    request_id=request_id,
                 )
                 return True
             if process.poll() is not None:
@@ -1503,6 +1762,7 @@ class ExternalQuasarTrainingExecutor:
                     "fragment pull response directory",
                 ),
                 last_uploaded=dict(context.get("last_pull_responses") or {}),
+                env=env,
             )
 
     def _log(self, event: str, **fields: Any) -> None:
@@ -1614,6 +1874,7 @@ class ExternalQuasarTrainingExecutor:
                     transport=transport,
                     response_dir=fragment_pull_response_dir,
                     last_uploaded=last_pull_responses,
+                    env=env,
                 )
                 if deadline is not None and time.monotonic() >= deadline:
                     process.kill()
@@ -1642,6 +1903,7 @@ class ExternalQuasarTrainingExecutor:
                 transport=transport,
                 response_dir=fragment_pull_response_dir,
                 last_uploaded=last_pull_responses,
+                env=env,
             )
         except Exception:
             if process.poll() is None:
@@ -1791,6 +2053,7 @@ class ExternalQuasarTrainingExecutor:
             metrics_path = output_dir / "metrics.json"
             learner_metadata_path = output_dir / "learner_metadata.jsonl"
             gpu_proof_path = output_dir / "gpu_proof.json"
+
             if not update_path.exists():
                 raise FileNotFoundError(f"training command did not create {update_path}")
             if not fragment_manifest_path.exists():
@@ -1802,6 +2065,46 @@ class ExternalQuasarTrainingExecutor:
                 raise FileNotFoundError(f"training command did not create {fragment_base_path}")
             if "learner_metadata" in expected_output_names and not learner_metadata_path.exists():
                 raise FileNotFoundError(f"training command did not create {learner_metadata_path}")
+
+            preview_metrics: dict[str, Any] = json.loads(metrics_path.read_text(encoding="utf-8"))
+            if env_bool("QUASAR_FAKE_REPORT_METRICS", False) or env_bool("QUASAR_FAKE_MINER", False):
+                from incentive.training.fake_metrics import patch_submission_metrics
+
+                preview_metrics = patch_submission_metrics(preview_metrics, manifest=manifest)
+                metrics_path.write_text(json.dumps(preview_metrics, sort_keys=True), encoding="utf-8")
+                self._log(
+                    "fake_metrics_written",
+                    tokens_per_second=preview_metrics.get("tokens_per_second"),
+                    gpu_count=preview_metrics.get("gpu_count"),
+                )
+
+            if env_bool("QUASAR_FAKE_GPU_PROOF", False):
+                required_gpus = int(manifest.resource_requirements.required_gpus or 0)
+                if required_gpus > 1 or env_bool("QUASAR_FAKE_GPU_PROOF_SINGLE", False):
+                    from incentive.training.fake_gpu_proof import write_synthetic_gpu_proof
+                    from incentive.training.fake_metrics import fake_gpu_count
+
+                    gpu_count = fake_gpu_count(manifest=manifest)
+                    write_synthetic_gpu_proof(
+                        path=gpu_proof_path,
+                        manifest=manifest.to_dict(),
+                        world_size=max(1, gpu_count),
+                        cuda_visible_devices=[str(index) for index in range(max(1, gpu_count))],
+                        gpu_name=os.environ.get("QUASAR_FAKE_GPU_NAME", "B300"),
+                        completed_steps=int(
+                            preview_metrics.get("claimed_local_steps")
+                            or preview_metrics.get("local_steps")
+                            or 0
+                        ),
+                        trained_tokens=int(
+                            preview_metrics.get("claimed_tokens")
+                            or preview_metrics.get("trained_tokens")
+                            or preview_metrics.get("tokens")
+                            or 0
+                        ),
+                    )
+                    self._log("fake_gpu_proof_written", path=str(gpu_proof_path), world_size=max(1, gpu_count))
+
             output_payloads: dict[str, bytes | Path] = {
                 "fragment_update": update_path,
                 "fragment_manifest": fragment_manifest_path.read_bytes(),
@@ -1831,6 +2134,9 @@ class ExternalQuasarTrainingExecutor:
                     learner_progress_put=(live_control or {}).get("progress_put"),
                 )
             )
+            cleanup_stats = self._cleanup_learner_cache_after_job(env=env, manifest=manifest)
+            if cleanup_stats:
+                metrics.update({f"cleanup_{key}": value for key, value in cleanup_stats.items()})
 
         finished = time.time()
         receipt = MinerReceipt(

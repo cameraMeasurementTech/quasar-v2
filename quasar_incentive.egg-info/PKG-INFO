@@ -1,0 +1,301 @@
+Metadata-Version: 2.4
+Name: quasar-incentive
+Version: 0.1.0
+Summary: Standalone validator/miner incentive mechanism for Quasar pretraining
+License: MIT License
+        
+        Copyright (c) 2026
+        
+        Permission is hereby granted, free of charge, to any person obtaining a copy
+        of this software and associated documentation files (the "Software"), to deal
+        in the Software without restriction, including without limitation the rights
+        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+        copies of the Software, and to permit persons to whom the Software is
+        furnished to do so, subject to the following conditions:
+        
+        The above copyright notice and this permission notice shall be included in all
+        copies or substantial portions of the Software.
+        
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+        
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: boto3
+Requires-Dist: numpy
+Requires-Dist: python-dotenv>=1.0
+Requires-Dist: pynacl
+Requires-Dist: requests
+Provides-Extra: subnet
+Requires-Dist: bittensor>=9.0.0; extra == "subnet"
+Requires-Dist: bittensor-cli>=9.0.0; extra == "subnet"
+Requires-Dist: bittensor-wallet @ git+https://github.com/latent-to/btwallet.git@feat/roman/add-ed25519-support ; extra == "subnet"
+Requires-Dist: pynacl>=1.5; extra == "subnet"
+Provides-Extra: data
+Requires-Dist: datasets<5.0.0,>=3.3.0; extra == "data"
+Requires-Dist: huggingface-hub; extra == "data"
+Requires-Dist: transformers>=4.53.0; extra == "data"
+Provides-Extra: miner
+Requires-Dist: accelerate; extra == "miner"
+Requires-Dist: bittensor>=9.0.0; extra == "miner"
+Requires-Dist: bittensor-cli>=9.0.0; extra == "miner"
+Requires-Dist: bittensor-wallet @ git+https://github.com/latent-to/btwallet.git@feat/roman/add-ed25519-support ; extra == "miner"
+Requires-Dist: datasets<5.0.0,>=3.3.0; extra == "miner"
+Requires-Dist: einops; extra == "miner"
+Requires-Dist: huggingface-hub; extra == "miner"
+Requires-Dist: pynacl>=1.5; extra == "miner"
+Requires-Dist: safetensors; extra == "miner"
+Requires-Dist: sentencepiece; extra == "miner"
+Requires-Dist: torch>=2.1; extra == "miner"
+Requires-Dist: triton; extra == "miner"
+Requires-Dist: transformers>=4.53.0; extra == "miner"
+Requires-Dist: protobuf; extra == "miner"
+Requires-Dist: wandb; extra == "miner"
+Provides-Extra: validator
+Requires-Dist: accelerate; extra == "validator"
+Requires-Dist: bittensor>=9.0.0; extra == "validator"
+Requires-Dist: bittensor-cli>=9.0.0; extra == "validator"
+Requires-Dist: bittensor-wallet @ git+https://github.com/latent-to/btwallet.git@feat/roman/add-ed25519-support ; extra == "validator"
+Requires-Dist: datasets<5.0.0,>=3.3.0; extra == "validator"
+Requires-Dist: einops; extra == "validator"
+Requires-Dist: huggingface-hub; extra == "validator"
+Requires-Dist: pynacl>=1.5; extra == "validator"
+Requires-Dist: safetensors; extra == "validator"
+Requires-Dist: sentencepiece; extra == "validator"
+Requires-Dist: torch>=2.1; extra == "validator"
+Requires-Dist: triton; extra == "validator"
+Requires-Dist: transformers>=4.53.0; extra == "validator"
+Requires-Dist: protobuf; extra == "validator"
+Provides-Extra: orchestrator
+Requires-Dist: accelerate; extra == "orchestrator"
+Requires-Dist: bittensor>=9.0.0; extra == "orchestrator"
+Requires-Dist: bittensor-cli>=9.0.0; extra == "orchestrator"
+Requires-Dist: bittensor-wallet @ git+https://github.com/latent-to/btwallet.git@feat/roman/add-ed25519-support ; extra == "orchestrator"
+Requires-Dist: datasets<5.0.0,>=3.3.0; extra == "orchestrator"
+Requires-Dist: einops; extra == "orchestrator"
+Requires-Dist: huggingface-hub; extra == "orchestrator"
+Requires-Dist: pynacl>=1.5; extra == "orchestrator"
+Requires-Dist: safetensors; extra == "orchestrator"
+Requires-Dist: sentencepiece; extra == "orchestrator"
+Requires-Dist: torch>=2.1; extra == "orchestrator"
+Requires-Dist: triton; extra == "orchestrator"
+Requires-Dist: transformers>=4.53.0; extra == "orchestrator"
+Requires-Dist: protobuf; extra == "orchestrator"
+Requires-Dist: wandb; extra == "orchestrator"
+Provides-Extra: prod
+Requires-Dist: accelerate; extra == "prod"
+Requires-Dist: bittensor>=9.0.0; extra == "prod"
+Requires-Dist: bittensor-cli>=9.0.0; extra == "prod"
+Requires-Dist: bittensor-wallet @ git+https://github.com/latent-to/btwallet.git@feat/roman/add-ed25519-support ; extra == "prod"
+Requires-Dist: datasets<5.0.0,>=3.3.0; extra == "prod"
+Requires-Dist: einops; extra == "prod"
+Requires-Dist: huggingface-hub; extra == "prod"
+Requires-Dist: pynacl>=1.5; extra == "prod"
+Requires-Dist: safetensors; extra == "prod"
+Requires-Dist: sentencepiece; extra == "prod"
+Requires-Dist: torch>=2.1; extra == "prod"
+Requires-Dist: triton; extra == "prod"
+Requires-Dist: transformers>=4.53.0; extra == "prod"
+Requires-Dist: protobuf; extra == "prod"
+Requires-Dist: wandb; extra == "prod"
+Provides-Extra: telemetry
+Requires-Dist: wandb; extra == "telemetry"
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Dynamic: license-file
+
+# Quasar Training
+
+Quasar Training is the production training system for continuing Quasar model
+pretraining on Bittensor. It coordinates independent miners, validators, and a
+subnet-operated orchestrator so real training work can be assigned, verified,
+merged, and converted into subnet weights.
+
+Our goal is to complete more than **10T additional pretraining tokens** on
+Quasar Preview through the largest decentralized model-training run we can make
+practical, verifiable, and repeatable.
+
+The current base model is **Quasar Preview**:
+
+- Model source: [`silx-ai/Quasar-Preview`](https://huggingface.co/silx-ai/Quasar-Preview)
+- Architecture: Quasar MoE
+- Revision: `main`
+- Mainnet subnet: `netuid 24`
+- Network: `finney`
+
+The orchestrator starts from a published Quasar Preview checkpoint manifest,
+splits the trainable model tensors into 24 fragments, assigns token shards to
+miners, merges accepted fragment work, and periodically releases updated Quasar
+checkpoints for future miners and restarts.
+
+## System Roles
+
+- **Miner:** trains assigned Quasar data and uploads signed training artifacts.
+- **Validator:** verifies miner work, writes signed verdicts, and publishes weights.
+- **Orchestrator:** subnet-operated service that assigns work, merges accepted updates, and releases checkpoints.
+
+Most participants run either a miner or a validator. The orchestrator is run by the subnet operator.
+
+## Live Training Flow
+
+```text
+orchestrator publishes the active run and current Quasar checkpoint
+miners discover the run, download checkpoint/data through grants, and train
+miners report learner progress and answer live fragment pull requests
+orchestrator merges accepted fragment states and publishes updated fragments
+validators verify receipts/artifacts and write signed verdicts
+validators publish Bittensor weights from accepted merged work
+orchestrator releases full checkpoints from absolute fragment states
+```
+
+Miners do not evaluate themselves. Validators do not assign miner work, merge updates, or release checkpoints. Miners and validators use signed manifests plus scoped grants, not broad operator credentials.
+
+## Model And Checkpoints
+
+Quasar Training works on Quasar Preview checkpoints, not placeholder smoke
+models. A live checkpoint must include:
+
+- the Quasar checkpoint archive or safetensors weights,
+- tokenizer/config files required to load the model,
+- `quasar_parameter_contract.json` or equivalent checkpoint metadata listing
+  the trainable tensor names.
+
+The parameter contract is required because the orchestrator/syncer owns global
+fragment state and must split checkpoint tensors into fragments without importing
+the training model code. Miners and validators load Quasar for training and
+evaluation; the orchestrator coordinates tensor artifacts and checkpoint release.
+
+Checkpoint release is assembled strictly from the latest absolute fragment
+states. Delta artifacts are kept for merge/debug visibility, but released
+checkpoints are built from absolute fragment state plus the base checkpoint tree.
+
+## Mainnet Defaults
+
+```bash
+export QUASAR_NETWORK=finney
+export QUASAR_NETUID=24
+export QUASAR_S3_BUCKET=quasar-incentive-sn24-529337356998-us-east-1
+export QUASAR_S3_REGION=us-east-1
+export QUASAR_S3_ANONYMOUS=true
+```
+
+Leave `QUASAR_RUN_ID` unset for normal mining and validation. Miners and
+validators discover the active run from the public current-run metadata.
+
+## Install
+
+Clone the repo on the machine, then run the script for your role:
+
+```bash
+git clone https://github.com/SILX-LABS/QUASAR-SUBNET.git /workspace/quasar-incentive
+cd /workspace/quasar-incentive
+bash scripts/install_miner.sh /workspace/quasar-incentive
+bash scripts/install_validator.sh /workspace/quasar-incentive
+```
+
+## Mainnet Miner Quick Start
+
+Current mainnet settings:
+
+```bash
+export QUASAR_NETWORK=finney
+export QUASAR_NETUID=24
+export QUASAR_S3_BUCKET=quasar-incentive-sn24-529337356998-us-east-1
+export QUASAR_S3_REGION=us-east-1
+export QUASAR_S3_ANONYMOUS=true
+export QUASAR_WALLET_PATH=~/.bittensor/wallets
+export QUASAR_WALLET_NAME=<miner-wallet>
+export QUASAR_HOTKEY_NAME=<miner-hotkey>
+```
+
+Run:
+
+```bash
+quasar-incentive miner run \
+  --worker-id "$(hostname)-0" \
+  --owner-identity 5GE25P2qGpGmjzGipqezZckMvyR2mpcsJS387bbcpitNSfm5
+```
+
+Leave `QUASAR_RUN_ID` unset. The miner discovers the live run automatically.
+
+## Common Environment
+
+Set these for the role wallet and subnet:
+
+```bash
+export QUASAR_NETWORK=<network>
+export QUASAR_NETUID=<netuid>
+export QUASAR_WALLET_PATH=~/.bittensor/wallets
+export QUASAR_WALLET_NAME=<wallet>
+export QUASAR_HOTKEY_NAME=<hotkey>
+```
+
+Miners and external validators also use the subnet-provided public bucket metadata:
+
+```bash
+export QUASAR_S3_BUCKET=<bucket>
+export QUASAR_S3_REGION=<region>
+export QUASAR_S3_ANONYMOUS=true
+```
+
+Do not set `QUASAR_RUN_ID` for normal mining or validation. The active run is discovered automatically.
+
+## Run A Miner
+
+Create or use a registered ED25519 miner hotkey, then run:
+
+```bash
+quasar-incentive miner run \
+  --worker-id <worker-id> \
+  --owner-identity <orchestrator-hotkey>
+```
+
+For multi-GPU miners:
+
+```bash
+export QUASAR_MINER_DEVICES=0,1,2,3
+quasar-incentive miner run \
+  --worker-id <worker-id> \
+  --owner-identity <orchestrator-hotkey>
+```
+
+More: [docs/mining.md](docs/mining.md)
+
+## Run A Validator
+
+Use a registered validator hotkey and set the orchestrator identity:
+
+```bash
+export QUASAR_OWNER_IDENTITY=<orchestrator-hotkey>
+bash scripts/run_validator.sh
+```
+
+More: [docs/validator.md](docs/validator.md)
+
+Validators publish weights from accepted work. If there is no accepted work to
+assign yet, the validator publishes self-fallback to its own registered
+validator hotkey so validator chain state stays live.
+
+Validators do not merge model updates. Other validators only validate assigned
+work, write verdicts, summarize accepted merge events, and set weights.
+
+## Access Model
+
+- Miners and external validators use public run metadata plus encrypted presigned grants.
+- Miners verify orchestrator-signed jobs before training.
+- Validators verify orchestrator-signed validation jobs and miner-signed receipts.
+- Private training and validation artifacts are scoped to the assigned job.
+- Operator bucket write credentials stay only on orchestrator-controlled machines.
+
+## Development
+
+```bash
+python3 -m pip install -e ".[prod,dev]"
+PYTHONPYCACHEPREFIX=/tmp/quasar-pycache pytest -q
+```

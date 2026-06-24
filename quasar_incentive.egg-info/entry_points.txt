@@ -1,0 +1,8 @@
+[console_scripts]
+quasar-dashboard-backend = incentive.dashboard.backend:main
+quasar-generate-ed25519-hotkey = incentive.chain.ed25519_hotkey:main
+quasar-incentive = incentive.cli:main
+quasar-incentive-train = incentive.training.quasar_job:main
+quasar-miner = incentive.miner.neuron:main
+quasar-orchestrator = incentive.orchestrator.neuron:main
+quasar-validator = incentive.validator.neuron:main
